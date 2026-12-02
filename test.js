@@ -35,8 +35,26 @@ run(`view = 'exam'; startExam(); while (!exam.done) { exam.cur.q.c.forEach(i => 
 assert.deepEqual(run('[exam.res.length, P().exams.at(-1).ok]'), [20, 20]);
 assert.equal(JSON.parse(store['tests24-trainer-v1'])[run('tid')].exams.length, 1);
 
+// билеты: ошибка возвращает вопрос в конец прогона; после 2 ошибок вопрос «трудный», после 3 верных подряд — нет
+run(`view = 'tickets'; render()`);
+const t1 = run('QS().filter(q => q.t === 3)');
+run(`startDrill('Билет 3', QS().filter(q => q.t === 3))`);
+const wrong = `choose(drill.cur.q.o.findIndex((_, i) => !drill.cur.q.c.includes(i))); submit(); next();`;
+const right = `drill.cur.q.c.forEach(i => choose(i)); submit(); next();`;
+run(wrong);
+assert.equal(run('drill.queue.length'), t1.length, 'ошибочный вопрос не вернулся в очередь');
+run(`while (drill.queue.length > 1) { ${right} }`);
+assert.equal(run('drill.queue[0].id'), t1[0].id);
+run(wrong); assert.equal(run('isHard(drill.cur.q)'), true);
+run(right); assert.deepEqual(run('[drill.done, drill.miss.size]'), [true, 1]);
+assert.equal(run('tickets().find(t => t.t === 3).cls'), 'bad');
+run(`startDrill('Трудные вопросы', QS().filter(isHard)); ${right}`);
+run(`startDrill('Трудные вопросы', QS().filter(isHard)); ${right}`);
+assert.equal(run('QS().filter(isHard).length'), 0);
+run('drill = null');
+
 // остальные экраны рендерятся; весь пул проходится без зацикливания
-for (const v of ['list', 'stats', 'learn']) { run(`view = '${v}'; render()`); assert(els['#app'].innerHTML.length > 100, v); }
+for (const v of ['tickets', 'list', 'stats', 'learn']) { run(`view = '${v}'; render()`); assert(els['#app'].innerHTML.length > 100, v); }
 run(`for (let n = 0; n < 2000 && counts().neu; n++) { next(); cards.learn.q.c.forEach(i => choose(i)); submit(); }`);
 assert.equal(run('counts().neu'), 0, 'остались непоказанные вопросы');
 console.log('ok');

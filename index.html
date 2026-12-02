@@ -29,7 +29,7 @@ header{padding:10px 12px 0;padding-top:calc(10px + env(safe-area-inset-top,0px))
 #tests span{display:block;font-size:12px;color:var(--mut);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 
 nav{position:fixed;left:0;right:0;bottom:0;z-index:3;background:var(--card);border-top:1px solid var(--line);padding-bottom:var(--sab)}
-nav>div{display:grid;grid-template-columns:repeat(5,1fr);height:var(--nav)}
+nav>div{display:grid;grid-template-columns:repeat(6,1fr);height:var(--nav)}
 nav button{position:relative;border:0;border-radius:0;background:none;padding:6px 0 4px;font-size:11px;color:var(--mut);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px}
 nav button i{font-style:normal;font-size:22px;line-height:1.15;filter:grayscale(1);opacity:.65}
 nav button.on{color:var(--acc);font-weight:600}
@@ -89,6 +89,12 @@ kbd{display:none}
 .tools{position:sticky;top:0;z-index:2;display:flex;gap:8px;background:var(--bg);padding:8px 0;margin-top:-8px}
 .tools input,.tools select{min-height:46px;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:8px 12px;font-size:16px;min-width:0}
 .tools input{flex:1}
+.grid{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-bottom:16px}
+.tk{position:relative;padding:10px 4px;min-height:64px;line-height:1.2;border-width:2px}
+.tk b{display:block;font-size:19px}.tk span{font-size:12px;color:var(--mut)}
+.tk.ok{border-color:var(--ok);background:var(--okbg)}.tk.mid{border-color:var(--mid)}.tk.bad{border-color:var(--bad);background:var(--badbg)}
+.tk em{position:absolute;top:-7px;right:-5px;font-style:normal;font-size:11px;font-weight:700;line-height:18px;min-width:18px;padding:0 4px;border-radius:9px;background:var(--bad);color:#fff}
+.hard{display:flex;align-items:center;justify-content:space-between;gap:12px}.hard p{margin:4px 0 0;color:var(--mut);font-size:14px}.hard .primary{flex:none;padding:10px 16px}
 .center{text-align:center;padding:36px 20px}.center .big{font-size:44px;line-height:1}.center p{color:var(--mut);margin:10px 0 18px}
 
 @media(min-width:760px){
@@ -100,6 +106,7 @@ kbd{display:none}
   nav em{position:static}
   .action{bottom:12px}
   .tiles{grid-template-columns:repeat(6,1fr)}
+  .grid{grid-template-columns:repeat(8,1fr)}
 }
 </style>
 </head>
@@ -112,7 +119,8 @@ kbd{display:none}
 const KEY = 'tests24-trainer-v1';
 // Интервалы повторения по «коробкам»: 0 — новый, 1 — после ошибки (1 мин), 2 — 10 мин, 3 — 1 день, 4 — 3 дня, 5 — 7 дней
 const INT = [0, 6e4, 6e5, 864e5, 3 * 864e5, 7 * 864e5], LEARNED = 3, EXAM_N = 20;
-const VIEWS = {learn: ['📖', 'Учить'], errors: ['❗', 'Ошибки'], exam: ['🎓', 'Экзамен'], list: ['🔎', 'Вопросы'], stats: ['📊', 'Статистика']};
+const VIEWS = {learn: ['📖', 'Учить'], errors: ['❗', 'Ошибки'], tickets: ['🎫', 'Билеты'], exam: ['🎓', 'Экзамен'], list: ['🔎', 'Вопросы'], stats: ['📊', 'Прогресс']};
+const HARD_BAD = 2, HARD_RUN = 3; // «трудный» = ошибались 2+ раза и ещё нет 3 верных ответов подряд
 const SHORT = {1004: ['А.1', 'Промбезопасность'], 895: ['Б.9.3', 'Подъёмные сооружения']};
 const $ = s => document.querySelector(s);
 const esc = s => String(s).replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]));
@@ -126,19 +134,20 @@ const qt = q => esc(q.q.replace(/\s*Выберите правильный вар
 let S; try { S = JSON.parse(localStorage.getItem(KEY)) || {}; } catch { S = {}; }
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { alert('Не удалось сохранить прогресс: ' + e.message); } };
 let tid = S.test in TESTS ? S.test : Object.keys(TESTS)[0];
-let view = 'learn', cards = {}, exam = null, flt = {s: '', f: 'all'};
+let view = 'learn', cards = {}, exam = null, drill = null, flt = {s: '', f: 'all'};
 
 const QS = () => TESTS[tid].questions;
 const P = () => S[tid] ??= {q: {}, days: {}, exams: []};
 const st = q => P().q[q.id] || {box: 0, due: 0, ok: 0, bad: 0};
 const isErr = q => st(q).box === 1; // в коробку 1 вопрос попадает только после ошибки
-const active = () => view === 'exam' ? (exam && !exam.done ? exam.cur : null) : cards[view];
+const isHard = q => { const s = st(q); return s.bad >= HARD_BAD && (s.run || 0) < HARD_RUN; };
+const active = () => view === 'exam' ? (exam && !exam.done ? exam.cur : null) : view === 'tickets' ? (drill && !drill.done ? drill.cur : null) : cards[view];
 const newCard = q => q && {q, order: shuffle([...q.o.keys()]), picked: new Set, done: false};
 
 function grade(q, picked) {
   const ok = picked.size === q.c.length && q.c.every(i => picked.has(i));
   const s = st(q), d = P().days[day()] ??= {ok: 0, bad: 0};
-  if (ok) { s.ok++; d.ok++; s.box = Math.min(Math.max(s.box, 1) + 1, 5); } else { s.bad++; d.bad++; s.box = 1; }
+  if (ok) { s.ok++; d.ok++; s.run = (s.run || 0) + 1; s.box = Math.min(Math.max(s.box, 1) + 1, 5); } else { s.bad++; d.bad++; s.run = 0; s.box = 1; }
   s.due = Date.now() + INT[s.box];
   P().q[q.id] = s; save();
   return ok;
@@ -172,13 +181,29 @@ function submit() {
     render();
     return;
   }
+  if (view === 'tickets' && !c.ok) { drill.miss.add(c.q.id); drill.queue.push(c.q); } // ошибка вернётся в конце прогона
   render();
   if (!c.ok) { // на телефоне верный ответ может оказаться за экраном — подкручиваем к нему
     window.navigator?.vibrate?.(80);
     $('.opt.right')?.scrollIntoView?.({block: 'nearest', behavior: 'smooth'});
   }
 }
-function next() { cards[view] = newCard(pick()); render(); toTop(); }
+function next() {
+  if (view === 'tickets') { drill.queue.shift(); drill.cur = newCard(drill.queue[0]); drill.done = !drill.cur; }
+  else cards[view] = newCard(pick());
+  render(); toTop();
+}
+// прогон набора вопросов «до победы»: каждый вопрос остаётся в очереди, пока на него не ответят верно
+function startDrill(title, qs) { if (qs.length) drill = {title, queue: [...qs], total: qs.length, miss: new Set, cur: newCard(qs[0])}; render(); toTop(); }
+function tickets() {
+  const m = new Map;
+  for (const q of QS()) {
+    const t = m.get(q.t) || {t: q.t, qs: [], ok: 0, err: 0, seen: 0}, s = st(q);
+    t.qs.push(q); if (s.box >= LEARNED) t.ok++; if (s.box === 1 || isHard(q)) t.err++; if (s.box) t.seen++;
+    m.set(q.t, t);
+  }
+  return [...m.values()].map(t => ({...t, cls: t.err ? 'bad' : t.ok === t.qs.length ? 'ok' : t.seen ? 'mid' : ''}));
+}
 function startExam() { const qs = shuffle([...QS()]).slice(0, EXAM_N); exam = {qs, res: [], cur: newCard(qs[0])}; render(); toTop(); }
 
 function counts() {
@@ -238,6 +263,23 @@ function renderExam() {
     + (bad.length ? `<h3>Разбор ошибок</h3>` + bad.map(r => cardHtml(r, `<span>Билет ${r.q.t}</span>`)).join('') : '');
 }
 
+function renderTickets() {
+  if (drill && !drill.done) {
+    const left = new Set(drill.queue.map(q => q.id)).size;
+    return `<div class="meta"><span>${drill.title} · осталось ${left}</span><button class="link" data-act="drillquit">Выйти</button></div><div class="bar"><i class="b-acc" style="width:${100 * (drill.total - left) / drill.total}%"></i></div>`
+      + cardHtml(drill.cur, `<span>Билет ${drill.cur.q.t}</span>`) + actionHtml(drill.cur);
+  }
+  if (drill) {
+    const ok = drill.total - drill.miss.size;
+    return `<div class="card center"><div class="big">${drill.miss.size ? '💪' : '🏆'}</div><h2>${drill.title}: с первого раза ${ok} из ${drill.total}</h2><p>${drill.miss.size ? 'Вопросы с ошибками повторены до верного ответа и остались в «Ошибках».' : 'Без единой ошибки!'}</p><button class="primary" data-act="drillquit">К билетам</button></div>`;
+  }
+  const ts = tickets(), bad = ts.filter(t => t.err).sort((a, b) => b.err - a.err), hard = QS().filter(isHard).length;
+  const cell = t => `<button class="tk ${t.cls}" data-ticket="${t.t}" aria-label="Билет ${t.t}: выучено ${t.ok} из ${t.qs.length}, проблемных ${t.err}"><b>${t.t}</b><span>${t.ok}/${t.qs.length}</span>${t.err ? `<em>${t.err}</em>` : ''}</button>`;
+  return `<div class="card hard"><div><b>Трудные вопросы: ${hard}</b><p>Ошибались ${HARD_BAD}+ раза. Уходят после ${HARD_RUN} верных ответов подряд — лучше в разные дни.</p></div>${hard ? `<button class="primary" data-act="hard">Тренировать</button>` : ''}</div>`
+    + (bad.length ? `<h3>Проблемные билеты</h3><div class="grid">${bad.map(cell).join('')}</div>` : '')
+    + `<h3>Все билеты</h3><div class="grid">${ts.map(cell).join('')}</div><small>В клетке — сколько вопросов билета выучено; красная метка — сколько проблемных. Билет проходится до тех пор, пока на каждый вопрос не будет дан верный ответ.</small>`;
+}
+
 function listHtml() {
   const s = flt.s.trim().toLowerCase();
   const f = {all: () => true, err: q => st(q).bad > 0, neu: q => !st(q).box, ok: q => st(q).box >= LEARNED}[flt.f];
@@ -267,20 +309,23 @@ function render() {
   const c = counts();
   $('#tests').innerHTML = Object.entries(TESTS).map(([k, t]) => { const [a, b] = SHORT[k] || [t.title, '']; return `<button data-test="${k}" class="${k === tid ? 'on' : ''}" title="${esc(t.title)}"><b>${esc(a)}</b><span>${esc(b)}</span></button>`; }).join('');
   $('#nav').innerHTML = Object.entries(VIEWS).map(([k, [icon, name]]) => `<button data-view="${k}" class="${k === view ? 'on' : ''}"><i>${icon}</i>${name}${k === 'errors' && c.err ? `<em>${c.err}</em>` : ''}</button>`).join('');
-  $('#app').innerHTML = {learn: renderStudy, errors: renderStudy, exam: renderExam, list: renderList, stats: renderStats}[view](c);
+  $('#app').innerHTML = {learn: renderStudy, errors: renderStudy, tickets: renderTickets, exam: renderExam, list: renderList, stats: renderStats}[view](c);
 }
 
 document.addEventListener('click', e => {
-  const t = e.target.closest('[data-test],[data-view],[data-opt],[data-act]'); if (!t) return;
-  const {test, view: v, opt, act} = t.dataset;
-  if (test) { tid = S.test = test; save(); cards = {}; exam = null; render(); toTop(); }
+  const t = e.target.closest('[data-test],[data-view],[data-opt],[data-act],[data-ticket]'); if (!t) return;
+  const {test, view: v, opt, act, ticket} = t.dataset;
+  if (test) { tid = S.test = test; save(); cards = {}; exam = null; drill = null; render(); toTop(); }
   else if (v) { view = v; render(); toTop(); }
   else if (opt) choose(+opt);
+  else if (ticket) startDrill(`Билет ${ticket}`, QS().filter(q => q.t == ticket).sort((a, b) => st(a).box - st(b).box)); // слабые и новые вперёд
+  else if (act === 'hard') startDrill('Трудные вопросы', shuffle(QS().filter(isHard)));
+  else if (act === 'drillquit') { drill = null; render(); toTop(); }
   else if (act === 'submit') submit();
   else if (act === 'next') next();
   else if (act === 'exam') startExam();
   else if (act === 'quit' && confirm('Прервать экзамен? Уже данные ответы останутся в статистике.')) { exam = null; render(); }
-  else if (act === 'reset' && confirm('Удалить всю статистику по этому тесту?')) { delete S[tid]; save(); cards = {}; exam = null; render(); }
+  else if (act === 'reset' && confirm('Удалить всю статистику по этому тесту?')) { delete S[tid]; save(); cards = {}; exam = null; drill = null; render(); }
 });
 $('#app').addEventListener('input', e => {
   if (e.target.id === 'q') flt.s = e.target.value; else if (e.target.id === 'f') flt.f = e.target.value; else return;
