@@ -47,6 +47,10 @@ assert.equal(new Set(JSON.parse(a1).map(r => r[0])).size, 20);
 assert.equal(run('P().exams.at(-1).code'), '4822');
 run(`render(); exam = null; render()`);
 
+// ссылка с кодом: разбирается только существующий тест и числовой код
+assert.deepEqual(run(`parseLink('#1004-4821')`), ['1004', '4821']);
+for (const h of ['', '#', '#999-4821', '#1004-', '#1004-abc', '#1004-0', '#1004-1234567']) assert.equal(run(`parseLink('${h}')`), null, h);
+
 // билеты: ошибка возвращает вопрос в конец прогона; после 2 ошибок вопрос «трудный», после 3 верных подряд — нет
 run(`view = 'tickets'; render()`);
 const t1 = run('QS().filter(q => q.t === 3)');

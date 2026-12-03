@@ -97,7 +97,7 @@ kbd{display:none}
 .hard{display:flex;align-items:center;justify-content:space-between;gap:12px}.hard p{margin:4px 0 0;color:var(--mut);font-size:14px}.hard .primary{flex:none;padding:10px 16px}
 .code{display:flex;gap:8px;margin:12px 0}
 .code input{flex:1;min-width:0;min-height:48px;text-align:center;font-size:22px;font-weight:700;letter-spacing:.2em;background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:6px 10px}
-.code+.primary{width:100%}
+.code+.primary,.wide{width:100%}.wide{min-height:48px;margin-top:8px}
 .center{text-align:center;padding:36px 20px}.center .big{font-size:44px;line-height:1}.center p{color:var(--mut);margin:10px 0 18px}
 
 @media(min-width:760px){
@@ -140,7 +140,11 @@ const newCode = () => String(1000 + Math.random() * 9000 | 0);
 let S; try { S = JSON.parse(localStorage.getItem(KEY)) || {}; } catch { S = {}; }
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { alert('Не удалось сохранить прогресс: ' + e.message); } };
 let tid = S.test in TESTS ? S.test : Object.keys(TESTS)[0];
-let view = 'learn', cards = {}, exam = null, examCode = newCode(), drill = null, flt = {s: '', f: 'all'};
+// ссылка на совместный экзамен: #<тест>-<код>
+const parseLink = hash => { const m = /^#(\d+)-(\d{1,6})$/.exec(hash || ''); return m && m[1] in TESTS && +m[2] ? [m[1], m[2]] : null; };
+const link = parseLink(window.location?.hash);
+if (link) { tid = link[0]; window.history?.replaceState?.(null, '', window.location.pathname); } // тест из ссылки — только на этот раз, сохранённый выбор не трогаем
+let view = link ? 'exam' : 'learn', cards = {}, exam = null, examCode = link ? link[1] : newCode(), drill = null, flt = {s: '', f: 'all'};
 
 const QS = () => TESTS[tid].questions;
 const P = () => S[tid] ??= {q: {}, days: {}, exams: []};
@@ -265,7 +269,7 @@ function renderStudy(c) {
 function renderExam() {
   if (!exam) return `<div class="card center"><div class="big">🎓</div><h2>Пробный экзамен</h2><p>${EXAM_N} случайных вопросов. Правильные ответы и разбор ошибок — в конце.</p><button class="primary" data-act="exam">Начать</button></div>
     <div class="card"><h3>👥 Вместе с коллегой</h3><small>Выберите один и тот же тест и введите одинаковый код — обоим достанутся одни и те же ${EXAM_N} вопросов в одном порядке. Потом сравните результаты.</small>
-    <div class="code"><input id="code" inputmode="numeric" maxlength="6" placeholder="код" aria-label="Код экзамена" value="${esc(examCode)}"><button data-act="newcode">Случайный</button></div><button class="primary" data-act="examcode">Начать по коду</button></div>`;
+    <div class="code"><input id="code" inputmode="numeric" maxlength="6" placeholder="код" aria-label="Код экзамена" value="${esc(examCode)}"><button data-act="newcode">Случайный</button></div><button class="primary" data-act="examcode">Начать по коду</button><button class="wide" data-act="share">🔗 Поделиться ссылкой</button></div>`;
   if (!exam.done) {
     const i = exam.res.length, n = exam.qs.length;
     return `<div class="meta"><span>Вопрос ${i + 1} из ${n}${exam.code ? ` · код ${exam.code}` : ''}</span><button class="link" data-act="quit">Прервать</button></div><div class="bar"><i class="b-acc" style="width:${100 * i / n}%"></i></div>`
@@ -338,6 +342,12 @@ document.addEventListener('click', e => {
   else if (act === 'next') next();
   else if (act === 'exam') startExam();
   else if (act === 'examcode') { if (+examCode) startExam(examCode); else $('#code')?.focus?.(); }
+  else if (act === 'share') {
+    if (!+examCode) return $('#code')?.focus?.();
+    const url = `${location.origin}${location.pathname}#${tid}-${examCode}`, text = `Пробный экзамен ${SHORT[tid]?.[0] || ''}, код ${examCode}`;
+    const copy = () => navigator.clipboard ? navigator.clipboard.writeText(url).then(() => alert('Ссылка скопирована:\n' + url), () => prompt('Скопируйте ссылку', url)) : prompt('Скопируйте ссылку', url);
+    navigator.share ? navigator.share({text, url}).catch(() => {}) : copy();
+  }
   else if (act === 'newcode') { examCode = newCode(); render(); }
   else if (act === 'examnew') { exam = null; examCode = newCode(); render(); toTop(); } // тот же код дал бы тот же набор
   else if (act === 'quit' && confirm('Прервать экзамен? Уже данные ответы останутся в статистике.')) { exam = null; render(); }
