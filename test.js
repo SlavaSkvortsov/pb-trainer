@@ -9,6 +9,9 @@ const ctx = vm.createContext({
 });
 ctx.window = ctx;
 const run = code => vm.runInContext(code, ctx);
+// прогресс, сохранённый прежними версиями, должен пережить любые обновления приложения
+const legacy = {q: {243205: {box: 4, due: 1, ok: 5, bad: 1}}, days: {'2026-11-30': {ok: 5, bad: 1}}, exams: [{d: 1, ok: 18, n: 20}]};
+store['tests24-trainer-v1'] = JSON.stringify({1004: legacy});
 run(fs.readFileSync(__dirname + '/questions.js', 'utf8'));
 run(fs.readFileSync(__dirname + '/index.html', 'utf8').match(/<script>([\s\S]*?)<\/script>/)[1]);
 
@@ -35,6 +38,15 @@ run(`view = 'exam'; startExam(); while (!exam.done) { exam.cur.q.c.forEach(i => 
 assert.deepEqual(run('[exam.res.length, P().exams.at(-1).ok]'), [20, 20]);
 assert.equal(JSON.parse(store['tests24-trainer-v1'])[run('tid')].exams.length, 1);
 
+// экзамен по коду: один код -> те же вопросы и тот же порядок вариантов; другой код -> другой набор
+const snap = code => run(`startExam('${code}'); const o = []; while (!exam.done) { o.push([exam.cur.q.id, ...exam.cur.order]); exam.cur.q.c.forEach(i => choose(i)); submit(); } JSON.stringify(o)`.replace(/const o/, 'var o'));
+const a1 = snap(4821);
+assert.equal(snap(4821), a1);
+assert.notEqual(snap(4822), a1);
+assert.equal(new Set(JSON.parse(a1).map(r => r[0])).size, 20);
+assert.equal(run('P().exams.at(-1).code'), '4822');
+run(`render(); exam = null; render()`);
+
 // билеты: ошибка возвращает вопрос в конец прогона; после 2 ошибок вопрос «трудный», после 3 верных подряд — нет
 run(`view = 'tickets'; render()`);
 const t1 = run('QS().filter(q => q.t === 3)');
@@ -57,4 +69,7 @@ run('drill = null');
 for (const v of ['tickets', 'list', 'stats', 'learn']) { run(`view = '${v}'; render()`); assert(els['#app'].innerHTML.length > 100, v); }
 run(`for (let n = 0; n < 2000 && counts().neu; n++) { next(); cards.learn.q.c.forEach(i => choose(i)); submit(); }`);
 assert.equal(run('counts().neu'), 0, 'остались непоказанные вопросы');
-console.log('ok');
+assert.deepEqual(JSON.parse(store['tests24-trainer-v1'])[1004], legacy, 'старая статистика изменилась');
+run(`tid = '1004'; view = 'stats'; render()`);
+assert(els['#app'].innerHTML.includes('18 из 20'), 'старый экзамен не виден в статистике');
+console.log('ok (включая сохранность старой статистики)');

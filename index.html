@@ -95,6 +95,9 @@ kbd{display:none}
 .tk.ok{border-color:var(--ok);background:var(--okbg)}.tk.mid{border-color:var(--mid)}.tk.bad{border-color:var(--bad);background:var(--badbg)}
 .tk em{position:absolute;top:-7px;right:-5px;font-style:normal;font-size:11px;font-weight:700;line-height:18px;min-width:18px;padding:0 4px;border-radius:9px;background:var(--bad);color:#fff}
 .hard{display:flex;align-items:center;justify-content:space-between;gap:12px}.hard p{margin:4px 0 0;color:var(--mut);font-size:14px}.hard .primary{flex:none;padding:10px 16px}
+.code{display:flex;gap:8px;margin:12px 0}
+.code input{flex:1;min-width:0;min-height:48px;text-align:center;font-size:22px;font-weight:700;letter-spacing:.2em;background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:6px 10px}
+.code+.primary{width:100%}
 .center{text-align:center;padding:36px 20px}.center .big{font-size:44px;line-height:1}.center p{color:var(--mut);margin:10px 0 18px}
 
 @media(min-width:760px){
@@ -124,7 +127,9 @@ const HARD_BAD = 2, HARD_RUN = 3; // «трудный» = ошибались 2+ 
 const SHORT = {1004: ['А.1', 'Промбезопасность'], 895: ['Б.9.3', 'Подъёмные сооружения']};
 const $ = s => document.querySelector(s);
 const esc = s => String(s).replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]));
-const shuffle = a => { for (let i = a.length - 1; i > 0; i--) { const j = Math.random() * (i + 1) | 0; [a[i], a[j]] = [a[j], a[i]]; } return a; };
+const shuffle = (a, rnd = Math.random) => { for (let i = a.length - 1; i > 0; i--) { const j = rnd() * (i + 1) | 0; [a[i], a[j]] = [a[j], a[i]]; } return a; };
+// генератор с зерном (mulberry32): один и тот же код даёт одну и ту же последовательность на любом устройстве
+const seeded = a => () => { a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
 const day = (d = new Date()) => d.toLocaleDateString('sv'); // YYYY-MM-DD по местному времени
 const pct = (a, b) => b ? Math.round(100 * a / b) + '%' : '—';
 const plural = (n, f) => `${n} ${f[n % 10 === 1 && n % 100 !== 11 ? 0 : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 10 || n % 100 >= 20) ? 1 : 2]}`;
@@ -134,7 +139,7 @@ const qt = q => esc(q.q.replace(/\s*Выберите правильный вар
 let S; try { S = JSON.parse(localStorage.getItem(KEY)) || {}; } catch { S = {}; }
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { alert('Не удалось сохранить прогресс: ' + e.message); } };
 let tid = S.test in TESTS ? S.test : Object.keys(TESTS)[0];
-let view = 'learn', cards = {}, exam = null, drill = null, flt = {s: '', f: 'all'};
+let view = 'learn', cards = {}, exam = null, examCode = '', drill = null, flt = {s: '', f: 'all'};
 
 const QS = () => TESTS[tid].questions;
 const P = () => S[tid] ??= {q: {}, days: {}, exams: []};
@@ -142,7 +147,7 @@ const st = q => P().q[q.id] || {box: 0, due: 0, ok: 0, bad: 0};
 const isErr = q => st(q).box === 1; // в коробку 1 вопрос попадает только после ошибки
 const isHard = q => { const s = st(q); return s.bad >= HARD_BAD && (s.run || 0) < HARD_RUN; };
 const active = () => view === 'exam' ? (exam && !exam.done ? exam.cur : null) : view === 'tickets' ? (drill && !drill.done ? drill.cur : null) : cards[view];
-const newCard = q => q && {q, order: shuffle([...q.o.keys()]), picked: new Set, done: false};
+const newCard = (q, rnd) => q && {q, order: shuffle([...q.o.keys()], rnd), picked: new Set, done: false};
 
 function grade(q, picked) {
   const ok = picked.size === q.c.length && q.c.every(i => picked.has(i));
@@ -175,8 +180,8 @@ function submit() {
   c.ok = grade(c.q, c.picked); c.done = true;
   if (view === 'exam') {
     exam.res.push(c);
-    if (exam.res.length < exam.qs.length) exam.cur = newCard(exam.qs[exam.res.length]);
-    else { exam.done = true; P().exams.push({d: Date.now(), ok: exam.res.filter(r => r.ok).length, n: exam.qs.length}); save(); }
+    if (exam.res.length < exam.qs.length) exam.cur = newCard(exam.qs[exam.res.length], exam.rnd);
+    else { exam.done = true; P().exams.push({d: Date.now(), ok: exam.res.filter(r => r.ok).length, n: exam.qs.length, code: exam.code}); save(); }
     toTop();
     render();
     return;
@@ -204,7 +209,12 @@ function tickets() {
   }
   return [...m.values()].map(t => ({...t, cls: t.err ? 'bad' : t.ok === t.qs.length ? 'ok' : t.seen ? 'mid' : ''}));
 }
-function startExam() { const qs = shuffle([...QS()]).slice(0, EXAM_N); exam = {qs, res: [], cur: newCard(qs[0])}; render(); toTop(); }
+// с кодом набор вопросов, их порядок и порядок вариантов одинаковы у всех, кто ввёл этот код в том же тесте
+function startExam(code) {
+  const rnd = code ? seeded(+code) : Math.random;
+  const qs = shuffle([...QS()].sort((a, b) => a.id - b.id), rnd).slice(0, EXAM_N);
+  exam = {qs, res: [], code, rnd, cur: newCard(qs[0], rnd)}; render(); toTop();
+}
 
 function counts() {
   const c = {neu: 0, mid: 0, ok: 0, err: 0, due: 0, right: 0, wrong: 0}, now = Date.now();
@@ -252,15 +262,17 @@ function renderStudy(c) {
 }
 
 function renderExam() {
-  if (!exam) return `<div class="card center"><div class="big">🎓</div><h2>Пробный экзамен</h2><p>${EXAM_N} случайных вопросов. Правильные ответы и разбор ошибок — в конце.</p><button class="primary" data-act="exam">Начать</button></div>`;
+  if (!exam) return `<div class="card center"><div class="big">🎓</div><h2>Пробный экзамен</h2><p>${EXAM_N} случайных вопросов. Правильные ответы и разбор ошибок — в конце.</p><button class="primary" data-act="exam">Начать</button></div>
+    <div class="card"><h3>👥 Вместе с коллегой</h3><small>Выберите один и тот же тест и введите одинаковый код — обоим достанутся одни и те же ${EXAM_N} вопросов в одном порядке. Потом сравните результаты.</small>
+    <div class="code"><input id="code" inputmode="numeric" maxlength="6" placeholder="код" aria-label="Код экзамена" value="${esc(examCode)}"><button data-act="newcode">Случайный</button></div><button class="primary" data-act="examcode">Начать по коду</button></div>`;
   if (!exam.done) {
     const i = exam.res.length, n = exam.qs.length;
-    return `<div class="meta"><span>Вопрос ${i + 1} из ${n}</span><button class="link" data-act="quit">Прервать</button></div><div class="bar"><i class="b-acc" style="width:${100 * i / n}%"></i></div>`
+    return `<div class="meta"><span>Вопрос ${i + 1} из ${n}${exam.code ? ` · код ${exam.code}` : ''}</span><button class="link" data-act="quit">Прервать</button></div><div class="bar"><i class="b-acc" style="width:${100 * i / n}%"></i></div>`
       + cardHtml(exam.cur, `<span>Билет ${exam.cur.q.t}</span>`) + actionHtml(exam.cur);
   }
-  const bad = exam.res.filter(r => !r.ok), ok = exam.res.length - bad.length;
-  return `<div class="card center"><div class="big">${bad.length ? '📝' : '🏆'}</div><h2>${ok} из ${exam.res.length} — ${pct(ok, exam.res.length)}</h2><p>${bad.length ? `Ошибок: ${bad.length}. Они добавлены в «Ошибки» на повтор.` : 'Без единой ошибки!'}</p><button class="primary" data-act="exam">Ещё раз</button></div>`
-    + (bad.length ? `<h3>Разбор ошибок</h3>` + bad.map(r => cardHtml(r, `<span>Билет ${r.q.t}</span>`)).join('') : '');
+  const bad = exam.res.map((r, i) => ({...r, n: i + 1})).filter(r => !r.ok), ok = exam.res.length - bad.length;
+  return `<div class="card center"><div class="big">${bad.length ? '📝' : '🏆'}</div><h2>${ok} из ${exam.res.length} — ${pct(ok, exam.res.length)}</h2><p>${exam.code ? `Код ${exam.code}. ` : ''}${bad.length ? `Ошибки в вопросах: ${bad.map(r => r.n).join(', ')}. Они добавлены в «Ошибки» на повтор.` : 'Без единой ошибки!'}</p>${exam.code ? `<button class="primary" data-act="examnew">Новый экзамен</button>` : `<button class="primary" data-act="exam">Ещё раз</button>`}</div>`
+    + (bad.length ? `<h3>Разбор ошибок</h3>` + bad.map(r => cardHtml(r, `<span>Вопрос ${r.n}</span><span>Билет ${r.q.t}</span>`)).join('') : '');
 }
 
 function renderTickets() {
@@ -301,7 +313,7 @@ function renderStats(c) {
   return `<div class="tiles">${tile(`${c.ok}<small> / ${QS().length}</small>`, 'выучено')}${tile(c.mid, 'в работе')}${tile(c.neu, 'новых')}${tile(c.right + c.wrong, 'ответов')}${tile(pct(c.right, c.right + c.wrong), 'точность')}${tile(streak(), 'дней подряд')}</div>${bar(c)}
   <div class="card"><h3>Ответы за 14 дней</h3><div class="days">${days.map(([n, d]) => `<div title="верно ${d.ok}, неверно ${d.bad}">${d.ok + d.bad || ''}<i class="b-bad" style="height:${70 * d.bad / max}%"></i><i class="b-ok" style="height:${70 * d.ok / max}%"></i>${n}</div>`).join('')}</div><div class="legend"><span><i class="b-ok"></i>верно</span><span><i class="b-bad"></i>неверно</span></div></div>
   <div class="card"><h3>Самые трудные вопросы</h3>${hard.map(q => `<div class="row">${qt(q)}<br><small>неверно ${st(q).bad}, верно ${st(q).ok} · ${q.c.map(i => esc(q.o[i])).join('; ')}</small></div>`).join('') || '<small>Пока нет ошибок.</small>'}</div>
-  <div class="card"><h3>Экзамены</h3>${p.exams.slice(-10).reverse().map(e => `<div class="row">${new Date(e.d).toLocaleString('ru', {day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit'})} — <b>${e.ok} из ${e.n}</b> (${pct(e.ok, e.n)})</div>`).join('') || '<small>Ещё не было.</small>'}</div>
+  <div class="card"><h3>Экзамены</h3>${p.exams.slice(-10).reverse().map(e => `<div class="row">${new Date(e.d).toLocaleString('ru', {day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit'})} — <b>${e.ok} из ${e.n}</b> (${pct(e.ok, e.n)})${e.code ? ` · код ${esc(e.code)}` : ''}</div>`).join('') || '<small>Ещё не было.</small>'}</div>
   <button class="danger" data-act="reset">Сбросить прогресс по этому тесту</button>`;
 }
 
@@ -324,10 +336,14 @@ document.addEventListener('click', e => {
   else if (act === 'submit') submit();
   else if (act === 'next') next();
   else if (act === 'exam') startExam();
+  else if (act === 'examcode') { if (+examCode) startExam(examCode); else $('#code')?.focus?.(); }
+  else if (act === 'newcode') { examCode = String(1000 + Math.random() * 9000 | 0); render(); }
+  else if (act === 'examnew') { exam = null; render(); toTop(); }
   else if (act === 'quit' && confirm('Прервать экзамен? Уже данные ответы останутся в статистике.')) { exam = null; render(); }
   else if (act === 'reset' && confirm('Удалить всю статистику по этому тесту?')) { delete S[tid]; save(); cards = {}; exam = null; drill = null; render(); }
 });
 $('#app').addEventListener('input', e => {
+  if (e.target.id === 'code') { examCode = e.target.value = e.target.value.replace(/\D/g, ''); return; }
   if (e.target.id === 'q') flt.s = e.target.value; else if (e.target.id === 'f') flt.f = e.target.value; else return;
   $('#list').innerHTML = listHtml();
 });
