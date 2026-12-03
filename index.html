@@ -136,10 +136,11 @@ const plural = (n, f) => `${n} ${f[n % 10 === 1 && n % 100 !== 11 ? 0 : n % 10 >
 const toTop = () => window.scrollTo?.(0, 0);
 const qt = q => esc(q.q.replace(/\s*Выберите правильный вариант ответа\.?\s*$/, '')); // дежурную приписку не показываем
 
+const newCode = () => String(1000 + Math.random() * 9000 | 0);
 let S; try { S = JSON.parse(localStorage.getItem(KEY)) || {}; } catch { S = {}; }
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { alert('Не удалось сохранить прогресс: ' + e.message); } };
 let tid = S.test in TESTS ? S.test : Object.keys(TESTS)[0];
-let view = 'learn', cards = {}, exam = null, examCode = '', drill = null, flt = {s: '', f: 'all'};
+let view = 'learn', cards = {}, exam = null, examCode = newCode(), drill = null, flt = {s: '', f: 'all'};
 
 const QS = () => TESTS[tid].questions;
 const P = () => S[tid] ??= {q: {}, days: {}, exams: []};
@@ -337,8 +338,8 @@ document.addEventListener('click', e => {
   else if (act === 'next') next();
   else if (act === 'exam') startExam();
   else if (act === 'examcode') { if (+examCode) startExam(examCode); else $('#code')?.focus?.(); }
-  else if (act === 'newcode') { examCode = String(1000 + Math.random() * 9000 | 0); render(); }
-  else if (act === 'examnew') { exam = null; render(); toTop(); }
+  else if (act === 'newcode') { examCode = newCode(); render(); }
+  else if (act === 'examnew') { exam = null; examCode = newCode(); render(); toTop(); } // тот же код дал бы тот же набор
   else if (act === 'quit' && confirm('Прервать экзамен? Уже данные ответы останутся в статистике.')) { exam = null; render(); }
   else if (act === 'reset' && confirm('Удалить всю статистику по этому тесту?')) { delete S[tid]; save(); cards = {}; exam = null; drill = null; render(); }
 });
