@@ -125,6 +125,7 @@ const INT = [0, 6e4, 6e5, 864e5, 3 * 864e5, 7 * 864e5], LEARNED = 3, EXAM_N = 20
 const VIEWS = {learn: ['📖', 'Учить'], errors: ['❗', 'Ошибки'], tickets: ['🎫', 'Билеты'], exam: ['🎓', 'Экзамен'], list: ['🔎', 'Вопросы'], stats: ['📊', 'Прогресс']};
 const HARD_BAD = 2, HARD_RUN = 3; // «трудный» = ошибались 2+ раза и ещё нет 3 верных ответов подряд
 const KNOWN = 3; // ответили больше стольких раз и ни разу не ошиблись — в «Учить» вопрос больше не повторяется
+const REST = 10; // столько последних отвеченных вопросов «отдыхают», чтобы одни и те же не шли по кругу
 const SHORT = {1004: ['А.1', 'Промбезопасность'], 895: ['Б.9.3', 'Подъёмные сооружения']};
 const $ = s => document.querySelector(s);
 const esc = s => String(s).replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]));
@@ -162,19 +163,26 @@ function grade(q, picked) {
   if (ok) { s.ok++; d.ok++; s.run = (s.run || 0) + 1; s.box = Math.min(Math.max(s.box, 1) + 1, 5); } else { s.bad++; d.bad++; s.run = 0; s.box = 1; }
   s.due = Date.now() + INT[s.box] / (ok ? 1 + s.bad : 1); // чем больше ошибок накопилось, тем чаще повтор
   P().q[q.id] = s; save();
+  recent = [...recent.filter(id => id !== q.id), q.id];
   return ok;
 }
 
+let recent = []; // id отвеченных вопросов, последний — в конце
+// без недавно отвеченных; если вопросов мало, отдыхает не больше половины
+function rested(qs) {
+  const ids = new Set(qs.map(q => q.id)), n = Math.min(REST, qs.length >> 1);
+  const skip = new Set(n ? recent.filter(id => ids.has(id)).slice(-n) : []);
+  return qs.filter(q => !skip.has(q.id));
+}
+// случайный вопрос; чем больше в нём ошибок, тем выше шанс
+const lottery = qs => { const a = qs.flatMap(q => Array(1 + st(q).bad).fill(q)); return a[Math.random() * a.length | 0]; };
+
 function pick() {
-  const prev = cards[view], pool = QS().filter(q => !prev || q.id !== prev.q.id);
-  if (view === 'errors') {
-    const e = pool.filter(isErr).flatMap(q => Array(st(q).bad).fill(q)); // шанс выпасть пропорционален числу ошибок
-    return e.length ? e[Math.random() * e.length | 0] : prev && isErr(prev.q) ? prev.q : undefined;
-  }
-  // сначала то, что пора повторить (где больше ошибок — вперёд), потом новые, потом — ближайшее к повторению
-  const now = Date.now(), seen = pool.filter(q => st(q).box && !isKnown(q)).sort((a, b) => st(a).due - st(b).due);
-  const due = seen.filter(q => st(q).due <= now).sort((a, b) => st(b).bad - st(a).bad);
-  return due[0] || pool.find(q => !st(q).box) || seen[0] || (prev && !isKnown(prev.q) ? prev.q : undefined);
+  if (view === 'errors') return lottery(rested(QS().filter(isErr)));
+  // сначала то, что пора повторить (где больше ошибок — вперёд), потом новые, потом — случайные из пройденных
+  const now = Date.now(), pool = rested(QS().filter(q => !isKnown(q)));
+  const due = pool.filter(q => st(q).box && st(q).due <= now).sort((a, b) => st(b).bad - st(a).bad || st(a).due - st(b).due);
+  return due[0] || pool.find(q => !st(q).box) || lottery(pool);
 }
 
 function choose(i) {
