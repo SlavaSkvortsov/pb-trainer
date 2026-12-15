@@ -124,6 +124,7 @@ const KEY = 'tests24-trainer-v1';
 const INT = [0, 6e4, 6e5, 864e5, 3 * 864e5, 7 * 864e5], LEARNED = 3, EXAM_N = 20;
 const VIEWS = {learn: ['📖', 'Учить'], errors: ['❗', 'Ошибки'], tickets: ['🎫', 'Билеты'], exam: ['🎓', 'Экзамен'], list: ['🔎', 'Вопросы'], stats: ['📊', 'Прогресс']};
 const HARD_BAD = 2, HARD_RUN = 3; // «трудный» = ошибались 2+ раза и ещё нет 3 верных ответов подряд
+const KNOWN = 3; // ответили больше стольких раз и ни разу не ошиблись — в «Учить» вопрос больше не повторяется
 const SHORT = {1004: ['А.1', 'Промбезопасность'], 895: ['Б.9.3', 'Подъёмные сооружения']};
 const $ = s => document.querySelector(s);
 const esc = s => String(s).replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]));
@@ -151,6 +152,7 @@ const P = () => S[tid] ??= {q: {}, days: {}, exams: []};
 const st = q => P().q[q.id] || {box: 0, due: 0, ok: 0, bad: 0};
 const isErr = q => st(q).box === 1; // в коробку 1 вопрос попадает только после ошибки
 const isHard = q => { const s = st(q); return s.bad >= HARD_BAD && (s.run || 0) < HARD_RUN; };
+const isKnown = q => { const s = st(q); return !s.bad && s.ok > KNOWN; };
 const active = () => view === 'exam' ? (exam && !exam.done ? exam.cur : null) : view === 'tickets' ? (drill && !drill.done ? drill.cur : null) : cards[view];
 const newCard = (q, rnd) => q && {q, order: shuffle([...q.o.keys()], rnd), picked: new Set, done: false};
 
@@ -158,7 +160,7 @@ function grade(q, picked) {
   const ok = picked.size === q.c.length && q.c.every(i => picked.has(i));
   const s = st(q), d = P().days[day()] ??= {ok: 0, bad: 0};
   if (ok) { s.ok++; d.ok++; s.run = (s.run || 0) + 1; s.box = Math.min(Math.max(s.box, 1) + 1, 5); } else { s.bad++; d.bad++; s.run = 0; s.box = 1; }
-  s.due = Date.now() + INT[s.box];
+  s.due = Date.now() + INT[s.box] / (ok ? 1 + s.bad : 1); // чем больше ошибок накопилось, тем чаще повтор
   P().q[q.id] = s; save();
   return ok;
 }
@@ -166,13 +168,13 @@ function grade(q, picked) {
 function pick() {
   const prev = cards[view], pool = QS().filter(q => !prev || q.id !== prev.q.id);
   if (view === 'errors') {
-    const e = pool.filter(isErr);
+    const e = pool.filter(isErr).flatMap(q => Array(st(q).bad).fill(q)); // шанс выпасть пропорционален числу ошибок
     return e.length ? e[Math.random() * e.length | 0] : prev && isErr(prev.q) ? prev.q : undefined;
   }
-  // сначала то, что пора повторить, потом новые, потом — ближайшее к повторению
-  const seen = pool.filter(q => st(q).box).sort((a, b) => st(a).due - st(b).due);
-  if (seen[0] && st(seen[0]).due <= Date.now()) return seen[0];
-  return pool.find(q => !st(q).box) || seen[0] || prev?.q;
+  // сначала то, что пора повторить (где больше ошибок — вперёд), потом новые, потом — ближайшее к повторению
+  const now = Date.now(), seen = pool.filter(q => st(q).box && !isKnown(q)).sort((a, b) => st(a).due - st(b).due);
+  const due = seen.filter(q => st(q).due <= now).sort((a, b) => st(b).bad - st(a).bad);
+  return due[0] || pool.find(q => !st(q).box) || seen[0] || (prev && !isKnown(prev.q) ? prev.q : undefined);
 }
 
 function choose(i) {
@@ -227,7 +229,7 @@ function counts() {
     const s = st(q);
     c[!s.box ? 'neu' : s.box >= LEARNED ? 'ok' : 'mid']++;
     if (s.box === 1) c.err++;
-    if (s.box && s.due <= now) c.due++;
+    if (s.box && s.due <= now && !isKnown(q)) c.due++;
     c.right += s.ok; c.wrong += s.bad;
   }
   return c;
@@ -260,7 +262,7 @@ function renderStudy(c) {
   const top = `<div class="chips"><span>Выучено <b>${c.ok}</b> из ${QS().length}</span>${c.due ? `<span>Повторить <b>${c.due}</b></span>` : ''}<span>Сегодня <b>${d.ok + d.bad}</b>${d.ok + d.bad ? ` · ${pct(d.ok, d.ok + d.bad)}` : ''}</span>${n > 1 ? `<span>🔥 ${plural(n, ['день', 'дня', 'дней'])}</span>` : ''}</div>${bar(c)}`;
   if (!cur) return top + (view === 'errors'
     ? `<div class="card center"><div class="big">🎉</div><h2>Ошибок нет</h2><p>Сюда попадают вопросы после неверного ответа и уходят после верного.</p><button class="primary" data-view="learn">Учить дальше</button></div>`
-    : `<div class="card center">Нет вопросов.</div>`);
+    : `<div class="card center"><div class="big">🏆</div><h2>Повторять нечего</h2><p>На каждый вопрос вы ответили больше ${KNOWN} раз без единой ошибки.</p><button class="primary" data-view="exam">Пробный экзамен</button></div>`);
   const s = st(cur.q);
   const head = `<span>${s.ok + s.bad ? `Отвечали ${plural(s.ok + s.bad, ['раз', 'раза', 'раз'])}, верно ${s.ok}` : 'Новый вопрос'}</span><span>Билет ${cur.q.t}</span>`;
   return top + cardHtml(cur, head) + actionHtml(cur);

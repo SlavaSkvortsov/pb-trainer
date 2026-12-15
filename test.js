@@ -74,6 +74,21 @@ for (const v of ['tickets', 'list', 'stats', 'learn']) { run(`view = '${v}'; ren
 run(`for (let n = 0; n < 2000 && counts().neu; n++) { next(); cards.learn.q.c.forEach(i => choose(i)); submit(); }`);
 assert.equal(run('counts().neu'), 0, 'остались непоказанные вопросы');
 assert.deepEqual(JSON.parse(store['tests24-trainer-v1'])[1004], legacy, 'старая статистика изменилась');
+
+// повтор: >3 верных без ошибок — не показываем; из просроченных первым идёт тот, где больше ошибок; с ошибками интервал короче
+run(`var keep = P().q, qs = QS(); view = 'learn'; cards = {}; P().q = Object.fromEntries(qs.map(q => [q.id, {box: 5, due: 1, ok: 4, bad: 0}]))`);
+assert.equal(run('pick()'), undefined);
+assert.equal(run('counts().due'), 0);
+run('render()'); assert(els['#app'].innerHTML.includes('Повторять нечего'));
+run(`P().q[qs[3].id].ok = 3`); assert.equal(run('pick() === qs[3]'), true, 'ровно 3 ответа — ещё повторяем');
+run(`P().q[qs[5].id] = {box: 3, due: 2, ok: 9, bad: 1}; P().q[qs[7].id] = {box: 3, due: 3, ok: 9, bad: 4}`);
+assert.equal(run('pick() === qs[7]'), true);
+run(`grade(qs[5], new Set(qs[5].c)); grade(qs[7], new Set(qs[7].c))`);
+assert(run('st(qs[7]).due < st(qs[5]).due'), 'вопрос с большим числом ошибок должен вернуться раньше');
+run(`P().q = {[qs[0].id]: {box: 1, due: 1, ok: 0, bad: 1}, [qs[1].id]: {box: 1, due: 1, ok: 0, bad: 9}}; view = 'errors'; var hits = 0; for (let i = 0; i < 1000; i++) hits += pick() === qs[1]`);
+assert(run('hits') > 800, 'в «Ошибках» частые ошибки должны выпадать чаще');
+run('P().q = keep; cards = {}; save()');
+
 run(`tid = '1004'; view = 'stats'; render()`);
 assert(els['#app'].innerHTML.includes('18 из 20'), 'старый экзамен не виден в статистике');
 console.log('ok (включая сохранность старой статистики)');
